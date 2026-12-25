@@ -209,17 +209,17 @@ jobs:
           pnpm tauri icon ../../data/icons/readest-book.png
           git checkout -- src-tauri/gen/apple src-tauri/icons
 
-          # Set independent bundle identifier com.beni896.readest and clear Apple Team ID for unsigned build
+          # Set independent bundle identifier com.beni896.readest and omit Apple Team ID for unsigned build
           node -e '
             const fs = require("fs");
             const p = "src-tauri/tauri.conf.json";
             const cfg = JSON.parse(fs.readFileSync(p, "utf8"));
             cfg.identifier = "com.beni896.readest";
-            if (cfg.bundle && cfg.bundle.iOS) cfg.bundle.iOS.developmentTeam = "";
+            if (cfg.bundle && cfg.bundle.iOS) delete cfg.bundle.iOS.developmentTeam;
             fs.writeFileSync(p, JSON.stringify(cfg, null, 2) + "\n");
           '
           sed -i '' 's/com\.bilingify\.readest/com.beni896.readest/g' src-tauri/gen/apple/project.yml src-tauri/Info-ios.plist
-          sed -i '' 's/DEVELOPMENT_TEAM: J5W48D69VR/DEVELOPMENT_TEAM: ""/g' src-tauri/gen/apple/project.yml
+          sed -i '' '/DEVELOPMENT_TEAM:/d' src-tauri/gen/apple/project.yml
           (cd src-tauri/gen/apple && env -u FORCE_COLOR xcodegen generate)
 
           # Build via Tauri CLI (--no-sign starts the options RPC server for xcode-script and archives unsigned)
