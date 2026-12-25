@@ -2,6 +2,15 @@ name: Build Self-Hosted Mobile (Android APK + iOS IPA)
 
 on:
   workflow_dispatch:
+    inputs:
+      target:
+        description: Which platform to build
+        type: choice
+        default: both
+        options:
+          - both
+          - android
+          - ios
   push:
     branches:
       - selfhosted
@@ -11,6 +20,7 @@ permissions:
 
 jobs:
   build-android-arm64:
+    if: ${{ (github.event_name != 'workflow_dispatch' || inputs.target == 'both' || inputs.target == 'android') && !contains(github.event.head_commit.message, '[ios-only]') }}
     runs-on: ubuntu-latest
     timeout-minutes: 90
     steps:
@@ -112,6 +122,7 @@ jobs:
           retention-days: 30
 
   build-ios-unsigned:
+    if: ${{ (github.event_name != 'workflow_dispatch' || inputs.target == 'both' || inputs.target == 'ios') && !contains(github.event.head_commit.message, '[android-only]') }}
     runs-on: macos-latest
     timeout-minutes: 90
     steps:
@@ -177,17 +188,17 @@ jobs:
           cd apps/readest-app
           export PATH="$HOME/.cargo/bin:$PATH"
 
-          # Generate untracked Tauri iOS scaffold (Sources/, assets/, Assets.xcassets/, LaunchScreen)
-          # then restore committed Xcode project, extensions, and Info.plist
+          # Generate untracked Tauri iOS scaffold (Sources/, assets/, Assets.xcassets/, LaunchScreen, Readest_iOS/Info.plist)
+          # then restore committed project.yml + extensions and run xcodegen to generate ReadestWidget/Info.plist & ShareExtension/Info.plist
           rm -rf src-tauri/gen/apple
           pnpm tauri ios init
           pnpm tauri icon ../../data/icons/readest-book.png
           git checkout -- src-tauri/gen/apple src-tauri/icons
-          mkdir -p src-tauri/gen/apple/assets src-tauri/gen/apple/Externals/arm64/release
 
           # Use independent bundle identifier com.beni896.readest
-          sed -i '' 's/PRODUCT_BUNDLE_IDENTIFIER = com\.bilingify\.readest/PRODUCT_BUNDLE_IDENTIFIER = com.beni896.readest/g' \
-            src-tauri/gen/apple/Readest.xcodeproj/project.pbxproj
+          sed -i '' 's/com\.bilingify\.readest/com.beni896.readest/g' src-tauri/gen/apple/project.yml
+          (cd src-tauri/gen/apple && env -u FORCE_COLOR xcodegen generate)
+          mkdir -p src-tauri/gen/apple/assets src-tauri/gen/apple/Externals/arm64/release
 
           env -u FORCE_COLOR xcodebuild archive \
             -project src-tauri/gen/apple/Readest.xcodeproj \
