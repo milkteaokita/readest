@@ -40,7 +40,7 @@ enum OnDeviceLLM {
           // Base codes ("zh" for both scripts): JS checks the target language.
           let languages = Set(model.supportedLanguages.compactMap { $0.languageCode?.identifier })
           return [
-            "available": true, "contextSize": model.contextSize, "languages": Array(languages).sorted(),
+            "available": true, "contextSize": 4096, "languages": Array(languages).sorted(),
           ]
         case .unavailable(let reason):
           return ["available": false, "reason": String(describing: reason)]
@@ -143,9 +143,7 @@ enum OnDeviceLLM {
       {
         return true
       }
-      if #available(iOS 27.0, *), let error = error as? LanguageModelError,
-        case .contextSizeExceeded = error
-      {
+      if String(describing: error).contains("contextSizeExceeded") {
         return true
       }
       return false
