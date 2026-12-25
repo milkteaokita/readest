@@ -172,63 +172,70 @@ jobs:
           NEXT_PUBLIC_STORAGE_FIXED_QUOTA=10737418240
           EOF
 
-      - name: Build Tauri frontend export
+      - name: Build unsigned iOS IPAs (Tauri CLI --no-sign)
         env:
           NODE_OPTIONS: --max-old-space-size=8192
-        run: |
-          set -euo pipefail
-          cd apps/readest-app
-          pnpm build
-          pnpm upload-sourcemaps
-
-      - name: Archive unsigned iOS app and package IPAs
-        env:
           CARGO_INCREMENTAL: "0"
           CARGO_PROFILE_RELEASE_DEBUG: "0"
-          HOMEBREW_NO_AUTO_UPDATE: "1"
         run: |
           set -euo pipefail
           df -h /
-          brew install xcodegen
+
+          # Install prebuilt universal XcodeGen binary (~2s, avoids 7m Homebrew source build on Intel)
+          curl -fsSL "https://github.com/yonaskolb/XcodeGen/releases/download/2.49.1/xcodegen.zip" -o /tmp/xcodegen.zip
+          rm -rf /tmp/xcodegen-dist && mkdir -p /tmp/xcodegen-dist
+          unzip -q /tmp/xcodegen.zip -d /tmp/xcodegen-dist
+          XCG_DIR=$(dirname "$(dirname "$(find /tmp/xcodegen-dist -name xcodegen -type f | head -n 1)")")
+          cp "${XCG_DIR}/bin/xcodegen" /usr/local/bin/xcodegen
+          chmod +x /usr/local/bin/xcodegen
+          if [ -d "${XCG_DIR}/share/xcodegen" ]; then
+            mkdir -p /usr/local/share
+            rm -rf /usr/local/share/xcodegen
+            cp -R "${XCG_DIR}/share/xcodegen" /usr/local/share/xcodegen
+          fi
+          xcodegen --version
+
+          # Provide idevicesyslog stub so cargo-mobile2 skips 13m Homebrew source build of libimobiledevice + OpenSSL
+          printf '#!/bin/sh\nexit 0\n' > /usr/local/bin/idevicesyslog
+          chmod +x /usr/local/bin/idevicesyslog
+
           cd apps/readest-app
           export PATH="$HOME/.cargo/bin:$PATH"
 
-          # Generate untracked Tauri iOS scaffold (Sources/, assets/, Assets.xcassets/, LaunchScreen, Readest_iOS/Info.plist)
-          # then restore committed project.yml + extensions and run xcodegen to generate ReadestWidget/Info.plist & ShareExtension/Info.plist
+          # Generate untracked Tauri iOS scaffold (Sources/, Assets.xcassets/, LaunchScreen, Readest_iOS/Info.plist)
+          # then restore committed project.yml + extensions
           rm -rf src-tauri/gen/apple
-          pnpm tauri ios init
+          pnpm tauri ios init --skip-targets-install --ci
           pnpm tauri icon ../../data/icons/readest-book.png
           git checkout -- src-tauri/gen/apple src-tauri/icons
 
-          # Use independent bundle identifier com.beni896.readest
-          sed -i '' 's/com\.bilingify\.readest/com.beni896.readest/g' src-tauri/gen/apple/project.yml
+          # Set independent bundle identifier com.beni896.readest and clear Apple Team ID for unsigned build
+          node -e '
+            const fs = require("fs");
+            const p = "src-tauri/tauri.conf.json";
+            const cfg = JSON.parse(fs.readFileSync(p, "utf8"));
+            cfg.identifier = "com.beni896.readest";
+            if (cfg.bundle && cfg.bundle.iOS) cfg.bundle.iOS.developmentTeam = "";
+            fs.writeFileSync(p, JSON.stringify(cfg, null, 2) + "\n");
+          '
+          sed -i '' 's/com\.bilingify\.readest/com.beni896.readest/g' src-tauri/gen/apple/project.yml src-tauri/Info-ios.plist
+          sed -i '' 's/DEVELOPMENT_TEAM: J5W48D69VR/DEVELOPMENT_TEAM: ""/g' src-tauri/gen/apple/project.yml
           (cd src-tauri/gen/apple && env -u FORCE_COLOR xcodegen generate)
-          mkdir -p src-tauri/gen/apple/assets src-tauri/gen/apple/Externals/arm64/release
 
-          env -u FORCE_COLOR xcodebuild archive \
-            -project src-tauri/gen/apple/Readest.xcodeproj \
-            -scheme Readest_iOS \
-            -configuration release \
-            -destination "generic/platform=iOS" \
-            -archivePath build/Readest.xcarchive \
-            CODE_SIGN_IDENTITY="" \
-            CODE_SIGNING_REQUIRED=NO \
-            CODE_SIGNING_ALLOWED=NO \
-            DEVELOPMENT_TEAM="" \
-            ENABLE_BITCODE=NO
+          # Build via Tauri CLI (--no-sign starts the options RPC server for xcode-script and archives unsigned)
+          env -u FORCE_COLOR pnpm tauri ios build --target aarch64 --no-sign --ci
 
           VERSION=$(node -p "require('./package.json').version")
-          APP="build/Readest.xcarchive/Products/Applications/Readest.app"
-          test -d "${APP}"
-
-          mkdir -p build/full/Payload build/sideload/Payload
-          cp -R "${APP}" build/full/Payload/Readest.app
-          (cd build/full && zip -qr "../Readest-${VERSION}-selfhosted-full-unsigned.ipa" Payload)
+          IPA_SRC=$(find src-tauri/gen/apple/build -type f -name "*.ipa" | head -n 1)
+          test -n "${IPA_SRC}"
+          mkdir -p build
+          cp "${IPA_SRC}" "build/Readest-${VERSION}-selfhosted-full-unsigned.ipa"
 
           # Strip PlugIns (Widget + ShareExtension) so SideStore free Apple ID only consumes 1 App ID
-          cp -R "${APP}" build/sideload/Payload/Readest.app
-          rm -rf build/sideload/Payload/Readest.app/PlugIns
-          (cd build/sideload && zip -qr "../Readest-${VERSION}-selfhosted-sideload-no-ext.ipa" Payload)
+          rm -rf build/sideload-tmp && mkdir -p build/sideload-tmp
+          unzip -q "${IPA_SRC}" -d build/sideload-tmp
+          rm -rf build/sideload-tmp/Payload/Readest.app/PlugIns
+          (cd build/sideload-tmp && zip -qr "../Readest-${VERSION}-selfhosted-sideload-no-ext.ipa" Payload)
 
           ls -lh build/*.ipa
 
