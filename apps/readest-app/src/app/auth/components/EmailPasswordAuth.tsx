@@ -94,16 +94,7 @@ export default function EmailPasswordAuth({
         const { error } = await supabaseClient.auth.signInWithPassword({ email, password });
         if (error) setError(error.message);
       } else if (view === 'sign_up') {
-        const {
-          data: { user, session },
-          error,
-        } = await supabaseClient.auth.signUp({
-          email,
-          password,
-          options: { emailRedirectTo: redirectTo },
-        });
-        if (error) setError(error.message);
-        else if (user && !session) setMessage(_('Check your email for the confirmation link'));
+        setError(_('Sign ups are disabled on this server.'));
       } else if (view === 'magic_link') {
         const { error } = await supabaseClient.auth.signInWithOtp({
           email,
@@ -202,9 +193,6 @@ export default function EmailPasswordAuth({
             )}
             <button type='button' className={LINK_CLASS} onClick={switchView('forgotten_password')}>
               {_('Forgot your password?')}
-            </button>
-            <button type='button' className={LINK_CLASS} onClick={switchView('sign_up')}>
-              {_("Don't have an account? Sign up")}
             </button>
           </>
         )}
