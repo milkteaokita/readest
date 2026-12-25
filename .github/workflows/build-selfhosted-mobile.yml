@@ -181,6 +181,13 @@ jobs:
           set -euo pipefail
           df -h /
 
+          # Select preinstalled Xcode 26.x on macos-15-intel (Readest Swift plugin uses iOS 26.0 SDK APIs)
+          XCODE_26=$(ls -d /Applications/Xcode_26*.app | sort -V | tail -n 1)
+          test -d "${XCODE_26}"
+          sudo xcode-select -s "${XCODE_26}/Contents/Developer"
+          xcodebuild -version
+          xcrun --sdk iphoneos --show-sdk-path
+
           # Install prebuilt universal XcodeGen binary (~2s, avoids 7m Homebrew source build on Intel)
           curl -fsSL "https://github.com/yonaskolb/XcodeGen/releases/download/2.49.1/xcodegen.zip" -o /tmp/xcodegen.zip
           rm -rf /tmp/xcodegen-dist && mkdir -p /tmp/xcodegen-dist
